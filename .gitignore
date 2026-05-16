@@ -50,3 +50,13 @@ desktop.ini
 
 # ── Logs ──────────────────────────────────────────────────────────────────────
 *.log
+*.txt
+backend/server_log.txt
+backend/server_err.txt
+
+# ── Google Service Account / Secrets ──────────────────────────────────────────
+*.json
+!frontend/package.json
+!frontend/tsconfig*.json
+!frontend/eslint.config.js
+!pytest.ini
