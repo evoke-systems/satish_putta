@@ -1,7 +1,9 @@
 from typing import Optional
 from pathlib import Path
+import json
 
 from dotenv import load_dotenv
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -46,6 +48,18 @@ class Settings(BaseSettings):
     # Google Sheets
     GOOGLE_SERVICE_ACCOUNT_JSON: Optional[str] = None
 
+    # MCP tools
+    USE_MCP_TOOLS: bool = False
+    MCP_ENABLED_SERVERS: str = ""
+
+    # Research MCP (Project arXiv via MCP)
+    RESEARCH_API_ENABLED: bool = False
+    RESEARCH_MCP_ENABLED: bool = False
+    RESEARCH_MCP_TRANSPORT: str = "streamable_http"
+    RESEARCH_MCP_URL: str = ""
+    RESEARCH_MCP_COMMAND: str = "python"
+    RESEARCH_MCP_ARGS: str = "[]"
+
     # File uploads
     MAX_UPLOAD_MB: int = 20
     UPLOAD_DIR: str = "./uploads"
@@ -61,6 +75,62 @@ class Settings(BaseSettings):
         "text/plain",
         "text/csv",
     ]
+
+    @field_validator("ACCEPTED_MIME_TYPES", mode="before")
+    @classmethod
+    def _parse_list_env(cls, value: object) -> object:
+        if value is None or isinstance(value, list):
+            return value
+
+        if isinstance(value, str):
+            raw = value.strip()
+            if not raw:
+                return []
+
+            if raw.startswith("["):
+                try:
+                    parsed = json.loads(raw)
+                except json.JSONDecodeError:
+                    pass
+                else:
+                    if isinstance(parsed, list):
+                        return [str(item).strip() for item in parsed if str(item).strip()]
+
+            return [item.strip() for item in raw.split(",") if item.strip()]
+
+        return value
+
+    @property
+    def mcp_enabled_servers_list(self) -> list[str]:
+        raw = self.MCP_ENABLED_SERVERS.strip()
+        if not raw:
+            return []
+
+        if raw.startswith("["):
+            try:
+                parsed = json.loads(raw)
+            except json.JSONDecodeError:
+                parsed = None
+            if isinstance(parsed, list):
+                return [str(item).strip() for item in parsed if str(item).strip()]
+
+        return [item.strip() for item in raw.split(",") if item.strip()]
+
+    @property
+    def research_mcp_args_list(self) -> list[str]:
+        raw = (self.RESEARCH_MCP_ARGS or "").strip()
+        if not raw:
+            return []
+
+        if raw.startswith("["):
+            try:
+                parsed = json.loads(raw)
+            except json.JSONDecodeError:
+                parsed = None
+            if isinstance(parsed, list):
+                return [str(item).strip() for item in parsed if str(item).strip()]
+
+        return [item.strip() for item in raw.split(",") if item.strip()]
 
 
 settings = Settings()

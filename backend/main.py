@@ -3,7 +3,7 @@ from contextlib import asynccontextmanager
 import logging
 import sys
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 
@@ -14,6 +14,7 @@ from app.api.nl2sql import router as nl2sql_router
 from app.api.pdf_rag import router as pdf_rag_router
 from app.api.threads import router as threads_router
 from app.api.research import router as research_api_router
+from app.api.v1.endpoints.tools import router as tools_v1_router
 from app.routers.dataframe_router import router as dataframe_router
 from app.routers.research_router import router as research_router
 from app.routers.tictactoe_router import router as tictactoe_router
@@ -159,6 +160,27 @@ app.add_middleware(
 )
 
 
+@app.middleware("http")
+async def source_mode_middleware(request: Request, call_next):
+    raw_mode = request.headers.get("X-Research-Source")
+    if raw_mode:
+        mode = raw_mode.strip().lower()
+        if mode in {"arxiv", "mcp"}:
+            request.state.research_source_mode = mode
+        else:
+            request.state.research_source_mode = "arxiv"
+    else:
+        request.state.research_source_mode = "arxiv"
+
+    use_mcp_header = request.headers.get("X-Use-MCP-Tools")
+    if use_mcp_header is not None:
+        request.state.use_mcp_tools = use_mcp_header.strip().lower() in {"1", "true", "yes", "on"}
+    else:
+        request.state.use_mcp_tools = settings.USE_MCP_TOOLS
+
+    return await call_next(request)
+
+
 @app.get("/health")
 async def health_check() -> dict[str, str]:
     return {"status": "ok"}
@@ -174,6 +196,7 @@ app.include_router(dataframe_router)
 app.include_router(research_api_router)
 app.include_router(research_router)
 app.include_router(tictactoe_router)
+app.include_router(tools_v1_router)
 
 uploads_dir = Path(settings.UPLOAD_DIR)
 uploads_dir.mkdir(parents=True, exist_ok=True)

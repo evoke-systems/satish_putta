@@ -3,6 +3,7 @@ import type { Thread, User } from "../../types";
 
 interface Props {
   threads: Thread[];
+  statusMessage?: string;
   activeThread: Thread | null;
   onSelect: (thread: Thread) => void;
   onNewChat: () => void;
@@ -22,7 +23,7 @@ function timeAgo(iso: string): string {
   return `${Math.floor(hrs / 24)}d ago`;
 }
 
-export function ThreadSidebar({ threads, activeThread, onSelect, onNewChat, onRename, onDelete, user, onLogout }: Props) {
+export function ThreadSidebar({ threads, statusMessage, activeThread, onSelect, onNewChat, onRename, onDelete, user, onLogout }: Props) {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editValue, setEditValue] = useState("");
   const [menuId, setMenuId] = useState<string | null>(null);
@@ -67,6 +68,9 @@ export function ThreadSidebar({ threads, activeThread, onSelect, onNewChat, onRe
 
       {/* Thread list */}
       <div className="flex-1 overflow-y-auto px-2 py-1 space-y-0.5">
+        {statusMessage && threads.length === 0 && (
+          <p className="text-xs text-amber-300/90 px-2 py-2 text-center">{statusMessage}</p>
+        )}
         {threads.length === 0 && (
           <p className="text-xs text-gray-600 px-2 py-4 text-center">No conversations yet</p>
         )}

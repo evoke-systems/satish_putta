@@ -17,6 +17,8 @@ async function apiFetch(path: string, init?: RequestInit) {
     headers: {
       ...(isFormData ? {} : { "Content-Type": "application/json" }),
       ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      "X-Use-MCP-Tools": "true",
+      "X-Research-Source": "mcp",
       ...init?.headers,
     },
     ...init,
@@ -328,7 +330,7 @@ function getUserAttachmentBadgeLabel(type?: ChatMessage["attachment_type"]): str
   if (type === "pdf_question") return "PDF QUESTION";
   if (type === "pdf") return "PDF";
   if (type === "df_question") return "DATA QUESTION";
-  if (type === "research") return "ARXIV RESEARCH";
+  if (type === "research") return "RESEARCH";
   return type.toUpperCase();
 }
 
@@ -340,7 +342,7 @@ function getAssistantAttachmentBadgeLabel(type?: ChatMessage["attachment_type"])
   if (type === "pdf_response") return "PDF RESPONSE";
   if (type === "pdf") return "PDF READY";
   if (type === "df_response") return "DATA ANSWER";
-  if (type === "research") return "ARXIV RESEARCH (NO LLM)";
+  if (type === "research") return "RESEARCH DIGEST";
   return `${type.toUpperCase()} RESPONSE`;
 }
 
@@ -362,10 +364,12 @@ export default function App() {
   // -- auth state --------------------------------------------------------------
   const [user, setUser] = useState<User | null | undefined>(undefined); // undefined = loading
   const [threads, setThreads] = useState<Thread[]>([]);
+  const [threadsStatus, setThreadsStatus] = useState("");
   const [activeThread, setActiveThread] = useState<Thread | null>(null);
 
   // -- chat state ---------------------------------------------------------------
   const [messages, setMessages] = useState<ChatMessage[]>([]);
+  const [researchMode, setResearchMode] = useState(false);
   const [dbReadyByThread, setDbReadyByThread] = useState<Record<string, boolean>>({});
   const [dbNameByThread, setDbNameByThread] = useState<Record<string, string>>({});
   const [pdfReadyByThread, setPdfReadyByThread] = useState<Record<string, boolean>>({});
@@ -499,15 +503,29 @@ export default function App() {
 
   // -- thread helpers ----------------------------------------------------------
   async function loadThreads() {
-    const res = await apiFetch("/threads");
-    if (!res.ok) return;
-    const data: Thread[] = await res.json();
-    setThreads(data);
+    setThreadsStatus("Loading conversations...");
+    try {
+      const res = await apiFetchWithTimeout("/threads", {}, 12000);
+      if (!res.ok) {
+        if (res.status === 401) {
+          setThreads([]);
+          setThreadsStatus("Session expired. Please sign in again.");
+          return;
+        }
+        setThreadsStatus("Unable to load conversations.");
+        return;
+      }
+      const data: Thread[] = await res.json();
+      setThreads(data);
+      setThreadsStatus(data.length === 0 ? "No conversations yet" : "");
+    } catch {
+      setThreadsStatus("Unable to load conversations. Check backend and retry.");
+    }
   }
 
   async function selectThread(thread: Thread) {
     setActiveThread(thread);
-    const res = await apiFetch(`/threads/${thread.id}/messages`);
+    const res = await apiFetchWithTimeout(`/threads/${thread.id}/messages`, {}, 12000);
     if (!res.ok) return;
     const data: ChatMessage[] = await res.json();
     const tagged = tagAssistantAttachmentType(data);
@@ -528,10 +546,10 @@ export default function App() {
   }
 
   async function newChat() {
-    const res = await apiFetch("/threads", {
+    const res = await apiFetchWithTimeout("/threads", {
       method: "POST",
       body: JSON.stringify({ title: "New Chat" }),
-    });
+    }, 12000);
     if (!res.ok) return;
     const thread: Thread = await res.json();
     setThreads((prev) => [thread, ...prev]);
@@ -711,7 +729,7 @@ export default function App() {
       && !isDbQuestionMode
       && !isPdfQuestionMode
       && !isDfQuestionMode
-      && (/^\/research\b/i.test(text) || /\b(arxiv|research\s*digest|papers?)\b/i.test(text))
+      && (researchMode || /^\/research\b/i.test(text) || /\b(arxiv|research\s*digest|papers?)\b/i.test(text))
     );
     const isPdfUpload = selectedFile ? inferAttachmentType(selectedFile.name) === "pdf" : false;
     const hasAttachment = Boolean(selectedFile || (formulaMode && formulaInput.trim()));
@@ -720,16 +738,37 @@ export default function App() {
     // Ensure an active thread exists
     let thread = activeThread;
     if (!thread) {
-      const res = await apiFetch("/threads", {
-        method: "POST",
-        body: JSON.stringify({ title: "New Chat" }),
-      });
+      let res: Response;
+      try {
+        res = await apiFetchWithTimeout("/threads", {
+          method: "POST",
+          body: JSON.stringify({ title: "New Chat" }),
+        }, 12000);
+      } catch {
+        setMessages((prev) => ([
+          ...prev,
+          {
+            role: "assistant",
+            content: "Unable to create a chat thread. Backend request timed out.",
+          },
+        ]));
+        return;
+      }
       if (!res.ok) {
+        let detail = "Unable to create a new chat thread";
+        try {
+          const err = await res.json() as { detail?: string | { message?: string } };
+          if (typeof err.detail === "string") detail = err.detail;
+          if (typeof err.detail === "object" && err.detail?.message) detail = err.detail.message;
+        } catch {
+          // keep fallback detail
+        }
+
         if (isImageGeneration) {
-          let detail = "Image generation failed";
+          let imageDetail = "Image generation failed";
           try {
             const err = await res.json() as { detail?: string };
-            if (err.detail) detail = err.detail;
+            if (err.detail) imageDetail = err.detail;
           } catch {
             // keep fallback detail
           }
@@ -737,11 +776,19 @@ export default function App() {
             const updated = [...prev];
             updated[updated.length - 1] = {
               role: "assistant",
-              content: detail,
+              content: imageDetail,
               attachment_type: "generated_image",
             };
             return updated;
           });
+        } else {
+          setMessages((prev) => ([
+            ...prev,
+            {
+              role: "assistant",
+              content: detail,
+            },
+          ]));
         }
         return;
       }
@@ -1052,7 +1099,18 @@ export default function App() {
         return;
       }
 
-      if (!res.body) return;
+      if (!res.body) {
+        setMessages((prev) => {
+          const updated = [...prev];
+          updated[updated.length - 1] = {
+            role: "assistant",
+            content: "No response body received from server.",
+            attachment_type: attachmentType,
+          };
+          return updated;
+        });
+        return;
+      }
 
       const reader = res.body.getReader();
       const decoder = new TextDecoder();
@@ -1101,6 +1159,24 @@ export default function App() {
           };
           return updated;
         });
+      } else {
+        const message = err instanceof Error ? err.message : "Request failed unexpectedly";
+        setMessages((prev) => {
+          if (prev.length === 0) {
+            return [{ role: "assistant", content: message }];
+          }
+          const updated = [...prev];
+          const last = updated[updated.length - 1];
+          if (last.role === "assistant") {
+            updated[updated.length - 1] = {
+              ...last,
+              content: message,
+            };
+          } else {
+            updated.push({ role: "assistant", content: message });
+          }
+          return updated;
+        });
       }
     } finally {
       setStreaming(false);
@@ -1109,6 +1185,7 @@ export default function App() {
       setFormulaInput("");
       setFormulaMode(false);
       setImageMode(false);
+      setResearchMode(false);
     }
   }
 
@@ -1167,6 +1244,7 @@ export default function App() {
     <div className="flex h-screen bg-slate-950 text-slate-100">
       <ThreadSidebar
         threads={threads}
+        statusMessage={threadsStatus}
         activeThread={activeThread}
         onSelect={selectThread}
         onNewChat={newChat}
@@ -1656,9 +1734,37 @@ export default function App() {
               Tic Tac Toe
             </button>
 
+            <button
+              type="button"
+              className={`rounded-lg border px-2 py-1.5 text-xs transition-colors ${
+                researchMode
+                  ? "border-cyan-400 bg-cyan-500/20 text-cyan-100"
+                  : "border-slate-600 text-slate-300 hover:bg-slate-700"
+              }`}
+              onClick={() => {
+                setSelectedFile(null);
+                setPreview(null);
+                setFormulaMode(false);
+                setFormulaInput("");
+                setImageMode(false);
+                setDfModeActive(false);
+                setResearchMode((v) => !v);
+              }}
+              disabled={streaming}
+              title="Force this prompt to use research digest endpoint"
+            >
+              Research Mode {researchMode ? "ON" : "OFF"}
+            </button>
+
             {imageMode && (
               <span className="rounded-full border border-amber-400/70 bg-amber-500/20 px-2 py-1 text-[10px] uppercase tracking-wide text-amber-100">
                 Image Mode ON
+              </span>
+            )}
+
+            {researchMode && (
+              <span className="rounded-full border border-cyan-400/70 bg-cyan-500/20 px-2 py-1 text-[10px] uppercase tracking-wide text-cyan-100">
+                RESEARCH MODE • MCP
               </span>
             )}
 

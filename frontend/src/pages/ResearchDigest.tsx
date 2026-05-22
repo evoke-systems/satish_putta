@@ -60,6 +60,9 @@ export default function ResearchDigest() {
   const streamRef = useRef<EventSource | null>(null);
   const [query, setQuery] = useState("");
   const [maxPapers, setMaxPapers] = useState(5);
+  const [sourceMode, setSourceMode] = useState<"arxiv" | "mcp">(
+    () => (localStorage.getItem("research_source_mode") === "mcp" ? "mcp" : "arxiv")
+  );
   const [isRunning, setIsRunning] = useState(false);
   const [status, setStatus] = useState("idle");
   const [papersFound, setPapersFound] = useState(0);
@@ -87,6 +90,10 @@ export default function ResearchDigest() {
     if (status === "error") return "Error";
     return "Idle";
   }, [status]);
+
+  useEffect(() => {
+    localStorage.setItem("research_source_mode", sourceMode);
+  }, [sourceMode]);
 
   function handleEventPayload(payload: Record<string, unknown>) {
     const nextPapers = normalizePapers(payload.papers);
@@ -139,7 +146,10 @@ export default function ResearchDigest() {
   async function runPostStreamFallback() {
     const response = await fetch(`${BASE}/research/stream`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "X-Research-Source": sourceMode,
+      },
       body: JSON.stringify({ query: query.trim(), max_papers: maxPapers }),
     });
 
@@ -193,6 +203,7 @@ export default function ResearchDigest() {
       const qs = new URLSearchParams({
         query: query.trim(),
         max_papers: String(maxPapers),
+        source_mode: sourceMode,
       }).toString();
       const es = new EventSource(`${BASE}/research/stream?${qs}`, { withCredentials: true });
       streamRef.current = es;
@@ -265,10 +276,10 @@ export default function ResearchDigest() {
         <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-6">
           <h1 className="text-2xl font-semibold">Research Digest Agent</h1>
           <p className="mt-2 text-sm text-slate-400">
-            Search arXiv, analyze evidence, and stream a structured digest in real time.
+            Search from arXiv or MCP tools, analyze evidence, and stream a structured digest in real time.
           </p>
 
-          <div className="mt-5 grid gap-3 md:grid-cols-[1fr_180px_140px]">
+          <div className="mt-5 grid gap-3 md:grid-cols-[1fr_180px_150px_140px]">
             <input
               value={query}
               onChange={(e) => setQuery(e.target.value)}
@@ -290,6 +301,14 @@ export default function ResearchDigest() {
                 className="w-full"
               />
             </div>
+            <select
+              value={sourceMode}
+              onChange={(e) => setSourceMode(e.target.value as "arxiv" | "mcp")}
+              className="rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100"
+            >
+              <option value="arxiv">Source: arXiv</option>
+              <option value="mcp">Source: MCP</option>
+            </select>
             <button
               onClick={handleResearch}
               disabled={isRunning || !query.trim()}
@@ -312,6 +331,7 @@ export default function ResearchDigest() {
               <span>{progressLabel}</span>
             </div>
             <p className="mt-1 text-xs text-slate-400">Connection: {connectionState}</p>
+            <p className="mt-1 text-xs text-slate-400">Source: {sourceMode.toUpperCase()}</p>
             <p className="mt-4 text-xs uppercase tracking-wide text-slate-400">Papers Found</p>
             <p className="mt-2 text-lg font-semibold text-emerald-300">{papersFound}</p>
             {error && <p className="mt-4 text-sm text-red-300">{error}</p>}

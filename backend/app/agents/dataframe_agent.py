@@ -8,8 +8,6 @@ from threading import Lock
 
 import gspread
 import pandas as pd
-from langchain_experimental.agents.agent_toolkits import create_pandas_dataframe_agent
-from langchain_openai import ChatOpenAI
 
 from app.core.config import settings
 
@@ -21,7 +19,9 @@ def _get_or_create_session_id(session_id: str | None) -> str:
     return session_id.strip() if session_id and session_id.strip() else str(uuid.uuid4())
 
 
-def _build_llm() -> ChatOpenAI:
+def _build_llm():
+    from langchain_openai import ChatOpenAI
+
     return ChatOpenAI(
         model=settings.LLM_MODEL,
         base_url=settings.LITELLM_PROXY_URL,
@@ -122,6 +122,8 @@ def query_dataframe_sync(question: str, session_id: str) -> str:
         raise RuntimeError("question is required")
 
     df = _get_dataframe(session_id)
+
+    from langchain_experimental.agents.agent_toolkits import create_pandas_dataframe_agent
 
     agent = create_pandas_dataframe_agent(
         _build_llm(),

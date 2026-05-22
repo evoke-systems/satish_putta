@@ -7,8 +7,6 @@ from typing import Any
 
 from langchain_core.messages import HumanMessage
 from langchain_core.tools import tool
-from langchain_openai import ChatOpenAI
-from langgraph.prebuilt import create_react_agent
 
 logger = logging.getLogger(__name__)
 
@@ -136,7 +134,9 @@ _TOOLS = [analyze_board, make_move]
 _AGENT = None
 
 
-def _build_llm() -> ChatOpenAI:
+def _build_llm():
+    from langchain_openai import ChatOpenAI
+
     return ChatOpenAI(
         model=os.getenv("LLM_MODEL", "gemini/gemini-2.5-flash"),
         base_url=os.getenv("LITELLM_PROXY_URL", "https://litellm.amzur.com"),
@@ -150,6 +150,8 @@ def _build_llm() -> ChatOpenAI:
 def _build_agent():
     global _AGENT
     if _AGENT is None:
+        from langgraph.prebuilt import create_react_agent
+
         _AGENT = create_react_agent(_build_llm(), _TOOLS, prompt=SYSTEM_PROMPT)
     return _AGENT
 

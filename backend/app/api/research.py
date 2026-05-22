@@ -4,7 +4,7 @@ from __future__ import annotations
 import logging
 from typing import Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.deps import get_current_user
@@ -19,6 +19,7 @@ logger = logging.getLogger(__name__)
 
 @router.post("/digest")
 async def create_research_digest(
+    request: Request,
     query: str,
     max_papers: int = 5,
     thread_id: Optional[str] = None,
@@ -44,10 +45,19 @@ async def create_research_digest(
             seen.append(ln)
     clean_query = " ".join(seen).strip() or clean_query
 
-    logger.info("[RESEARCH_AGENT] api init query='%s' max_papers=%s", clean_query, max_papers)
+    source_mode = getattr(request.state, "research_source_mode", "arxiv")
+    if source_mode not in {"arxiv", "mcp"}:
+        source_mode = "arxiv"
+
+    logger.info(
+        "[RESEARCH_AGENT] api init query='%s' max_papers=%s source_mode=%s",
+        clean_query,
+        max_papers,
+        source_mode,
+    )
 
     # Generate digest
-    result = await generate_research_digest(query=clean_query, max_papers=max_papers)
+    result = await generate_research_digest(query=clean_query, max_papers=max_papers, source_mode=source_mode)
     
     if result["status"] == "error":
         logger.error("[RESEARCH_AGENT] api generation failed | message=%s", result.get("error"))
@@ -99,4 +109,5 @@ async def create_research_digest(
         "papers_count": len(papers),
         "llm_calls": 0,
         "status": result.get("status", "success"),
+        "source_mode": result.get("source_mode", source_mode),
     }

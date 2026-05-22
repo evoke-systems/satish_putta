@@ -12,6 +12,7 @@
   "dependencies": {
     "@types/react-syntax-highlighter": "^15.5.13",
     "katex": "^0.16.45",
+    "lucide-react": "^1.16.0",
     "react": "^19.2.5",
     "react-dom": "^19.2.5",
     "react-dropzone": "^15.0.0",

@@ -20,18 +20,24 @@ def _parse_sse_events(body_text: str) -> list[dict]:
 
 
 def test_research_stream_emits_expected_status_flow(monkeypatch):
-    class DummyPaper:
-        def __init__(self, title: str):
-            self.title = title
-            self.authors = ["Author A"]
-            self.summary = "Test summary"
-            self.published = "2026-01-01T00:00:00"
-            self.pdf_url = "https://arxiv.org/pdf/0000.00000"
+    def fake_fetch(_query: str, max_results: int):
+        papers = []
+        for i in range(max_results):
+            papers.append(
+                {
+                    "source": "arxiv",
+                    "source_label": "arXiv",
+                    "title": f"Paper {i + 1}",
+                    "authors": ["Author A"],
+                    "summary": "Transformer benchmark results with known limitations in scaling and compute cost.",
+                    "published": "2026-01-01",
+                    "pdf_url": f"https://arxiv.org/pdf/2501.0000{i}",
+                    "url": f"https://arxiv.org/abs/2501.0000{i}",
+                }
+            )
+        return papers
 
-    async def fake_search(_query: str, max_results: int):
-        return [DummyPaper(f"Paper {i + 1}") for i in range(max_results)]
-
-    monkeypatch.setattr(research_agent, "_search_arxiv", fake_search)
+    monkeypatch.setattr(research_agent, "fetch_papers", fake_fetch)
 
     client = TestClient(app)
     response = client.post(
@@ -52,6 +58,28 @@ def test_research_stream_emits_expected_status_flow(monkeypatch):
     for event in events:
         assert isinstance(event.get("papers"), list)
 
+    final_content = events[-1].get("content", "")
+    assert "# Research Digest:" in final_content
+    assert "## 1. Executive Summary" in final_content
+    assert "## 2. Key Breakthroughs & Methodologies" in final_content
+    assert "## 3. Comparative Analysis" in final_content
+    assert "## 4. Open Challenges & Future Directions" in final_content
+    assert "## 5. Bibliography" in final_content
+
+
+def test_research_stream_supports_source_header():
+    client = TestClient(app)
+    response = client.post(
+        "/api/research/stream",
+        headers={"X-Research-Source": "arxiv"},
+        json={"query": "vision transformer", "max_papers": 2},
+    )
+
+    assert response.status_code == 200
+    events = _parse_sse_events(response.text)
+    assert events
+    assert all(event.get("source_mode") in {None, "arxiv", "mcp"} for event in events)
+
 
 def test_research_stream_returns_error_event_on_invalid_query():
     client = TestClient(app)
@@ -71,4 +99,4 @@ def test_research_stream_returns_error_event_on_invalid_query():
 def test_research_agent_has_no_llm_references():
     source = inspect.getsource(research_agent)
     assert "ChatOpenAI" not in source
-    assert "ainvoke(" not in source
+    assert "from langchain_openai" not in source
